@@ -1,15 +1,4 @@
 # See https://fly.io/docs/app-guides/continuous-deployment-with-github-actions/
-#
-# Conduit's RocksDB backend can't be continuously replicated the way
-# Litestream replicates SQLite, and vanilla Conduit has no built-in
-# export command either. Official guidance is to stop the server, copy
-# the database directory, then restart it -- this does the live
-# equivalent instead: it tars the whole data volume with the busybox
-# bundled into the image (see Dockerfile) while Conduit keeps running,
-# then ships that archive to Backblaze B2. That makes the backup
-# crash-consistent rather than transactionally consistent, i.e. the
-# same guarantee RocksDB already gives after an ungraceful shutdown,
-# which it's designed to recover from.
 name: Backup data
 on:
   workflow_dispatch:
@@ -50,20 +39,26 @@ jobs:
           FLY_APP_NAME: ${{ secrets.FLY_APP_NAME }}
           MACHINE_ID: ${{ steps.machine.outputs.id }}
         run: |
-          timeout 60s bash -c 'until flyctl ssh console --app "$FLY_APP_NAME" --machine "$MACHINE_ID" --quiet --command "/usr/local/bin/busybox true"; do sleep 5; done'
-      - name: Archive the data volume
+          timeout 60s bash -c 'until flyctl ssh sftp find --app "$FLY_APP_NAME" --machine "$MACHINE_ID" /var/lib/matrix-conduit; do sleep 5; done'
+      - name: Download the data volume
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           FLY_APP_NAME: ${{ secrets.FLY_APP_NAME }}
           MACHINE_ID: ${{ steps.machine.outputs.id }}
         run: |
-          flyctl ssh console --app "$FLY_APP_NAME" --machine "$MACHINE_ID" --quiet --command "/usr/local/bin/busybox tar czf /tmp/conduit-backup.tar.gz -C /var/lib/matrix-conduit ."
-      - name: Get backup data
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          MACHINE_ID: ${{ steps.machine.outputs.id }}
+          mkdir -p backup
+          flyctl ssh sftp find --app "$FLY_APP_NAME" --machine "$MACHINE_ID" /var/lib/matrix-conduit > filelist.txt
+          while IFS= read -r remote_path; do
+            [ -z "$remote_path" ] && continue
+            [ "$remote_path" = "/var/lib/matrix-conduit" ] && continue
+            rel_path="${remote_path#/var/lib/matrix-conduit/}"
+            local_path="backup/$rel_path"
+            mkdir -p "$(dirname "$local_path")"
+            flyctl ssh sftp get --app "$FLY_APP_NAME" --machine "$MACHINE_ID" "$remote_path" "$local_path"
+          done < filelist.txt
+      - name: Archive the backup
         run: |
-          flyctl ssh sftp get --app "${{ secrets.FLY_APP_NAME }}" --machine "$MACHINE_ID" /tmp/conduit-backup.tar.gz ./conduit-backup.tar.gz
+          tar czf conduit-backup.tar.gz -C backup .
       - name: Install rclone
         run: |
           sudo apt-get update && sudo apt-get install -y rclone
