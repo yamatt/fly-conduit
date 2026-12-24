@@ -75,10 +75,11 @@ isn't used here: it only replicates SQLite, and this app's `database_backend`
 is `rocksdb` (see `conduit.toml`), so the backup is a crash-consistent snapshot
 rather than continuous replication.
 
-The image also carries a minimal `/etc/passwd`/`/etc/group` (see `passwd` and
-`group` in this repo) -- Conduit's image has no user database at all, and
-Fly's SSH server needs one to authenticate, even for a plain SFTP connection.
-These are plain data files, not executables; no shell or coreutils are added.
+The image also carries a minimal `/etc/passwd`/`/etc/group` (see
+`config/passwd` and `config/group`) -- Conduit's image has no user database at
+all, and Fly's SSH server needs one to authenticate, even for a plain SFTP
+connection. These are plain data files, not executables; no shell or
+coreutils are added.
 
 Required GitHub secrets, in addition to `FLY_API_TOKEN` and `FLY_APP_NAME`:
 

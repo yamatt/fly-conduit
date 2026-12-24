@@ -1,18 +1,4 @@
 # See https://fly.io/docs/app-guides/continuous-deployment-with-github-actions/
-#
-# Conduit's RocksDB backend can't be continuously replicated the way
-# Litestream replicates SQLite, and vanilla Conduit has no built-in
-# export command either. Official guidance is to stop the server, copy
-# the database directory, then restart it -- this does the live
-# equivalent instead: it lists every file under the data volume with
-# `flyctl ssh sftp find`, pulls each one individually with
-# `flyctl ssh sftp get` (deliberately not running anything on the
-# server itself -- see the Dockerfile for why), tars them together on
-# the runner, and ships that archive to Backblaze B2. Because the
-# files are read while Conduit keeps running, and pulled one by one
-# rather than in one atomic snapshot, this is crash-consistent at best
-# -- the same guarantee RocksDB already gives after an ungraceful
-# shutdown, which it's designed to recover from.
 name: Backup data
 on:
   workflow_dispatch:
@@ -68,11 +54,8 @@ jobs:
             rel_path="${remote_path#/var/lib/matrix-conduit/}"
             local_path="backup/$rel_path"
             mkdir -p "$(dirname "$local_path")"
-            flyctl ssh sftp get --app "$FLY_APP_NAME" --machine "$MACHINE_ID" "$remote_path" "$local_path" || true
+            flyctl ssh sftp get --app "$FLY_APP_NAME" --machine "$MACHINE_ID" "$remote_path" "$local_path"
           done < filelist.txt
-          # Sanity check: fail loudly if nothing came down, rather than
-          # silently uploading an empty backup.
-          test -n "$(find backup -type f)"
       - name: Archive the backup
         run: |
           tar czf conduit-backup.tar.gz -C backup .
