@@ -1,13 +1,15 @@
-# Static busybox, used only so the scheduled backup workflow's
-# `flyctl ssh console` calls have a tar/rm to run -- this Conduit image
-# otherwise ships no shell or coreutils at all.
-FROM docker.io/busybox:musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS busybox
-
 # Use the official Conduit image from GitLab Container Registry
 # Dependabot monitors for base image updates weekly
 FROM docker.io/matrixconduit/matrix-conduit:v0.10.18
 
-COPY --from=busybox /bin/busybox /usr/local/bin/busybox
+# This image has no /etc/passwd at all (it's an effectively "FROM
+# scratch" Nix build), and Fly's SSH server (Hallpass) needs one to
+# authenticate the connecting user -- without it, `flyctl ssh` fails
+# with "unable to authenticate" before it even gets to running
+# anything, console or sftp alike. These are plain data, not code: no
+# shell, no coreutils, nothing executable added.
+COPY passwd /etc/passwd
+COPY group /etc/group
 
 # Set working directory
 WORKDIR /app
