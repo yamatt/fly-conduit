@@ -66,6 +66,20 @@ This repository includes:
 
 To enable automatic deployments, add your `FLY_API_TOKEN` as a GitHub secret.
 
+## Backups
+
+A scheduled GitHub Actions workflow (`fly-backups.yml`) runs nightly, archives the
+whole `conduit_data` volume over `flyctl ssh`, and uploads it to Backblaze B2 with
+`rclone`. Litestream isn't used here: it only replicates SQLite, and this app's
+`database_backend` is `rocksdb` (see `conduit.toml`), so the backup is a
+crash-consistent snapshot rather than continuous replication.
+
+Required GitHub secrets, in addition to `FLY_API_TOKEN` and `FLY_APP_NAME`:
+
+- `B2_ACCOUNT_ID`: Backblaze B2 application key ID
+- `B2_ACCOUNT_KEY`: Backblaze B2 application key
+- `B2_BUCKET_NAME`: Backblaze B2 bucket name
+
 ## Local Development
 
 Build and run locally:

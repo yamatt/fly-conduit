@@ -1,0 +1,75 @@
+# See https://fly.io/docs/app-guides/continuous-deployment-with-github-actions/
+#
+# Conduit's RocksDB backend can't be continuously replicated the way
+# Litestream replicates SQLite, and vanilla Conduit has no built-in
+# export command either. Official guidance is to stop the server, copy
+# the database directory, then restart it -- this does the live
+# equivalent instead: it tars the whole data volume with the busybox
+# bundled into the image (see Dockerfile) while Conduit keeps running,
+# then ships that archive to Backblaze B2. That makes the backup
+# crash-consistent rather than transactionally consistent, i.e. the
+# same guarantee RocksDB already gives after an ungraceful shutdown,
+# which it's designed to recover from.
+name: Backup data
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/fly-backups.yml"
+  schedule:
+    - cron: "0 2 * * *"
+
+concurrency:
+  group: fly-backups
+  cancel-in-progress: false
+
+permissions: {}
+jobs:
+  backup:
+    name: Backup data
+    runs-on: ubuntu-slim
+    steps:
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Get machine ID
+        id: machine
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          echo "id=$(flyctl machines list --app "${{ secrets.FLY_APP_NAME }}" --json | jq -r '.[0].id')" >> $GITHUB_OUTPUT
+      - name: Start machine
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          MACHINE_ID: ${{ steps.machine.outputs.id }}
+        run: |
+          flyctl machine start --app "${{ secrets.FLY_APP_NAME }}" "$MACHINE_ID"
+      - name: Wait for machine SSH
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP_NAME: ${{ secrets.FLY_APP_NAME }}
+          MACHINE_ID: ${{ steps.machine.outputs.id }}
+        run: |
+          timeout 60s bash -c 'until flyctl ssh console --app "$FLY_APP_NAME" --machine "$MACHINE_ID" --quiet --command "/usr/local/bin/busybox true"; do sleep 5; done'
+      - name: Archive the data volume
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP_NAME: ${{ secrets.FLY_APP_NAME }}
+          MACHINE_ID: ${{ steps.machine.outputs.id }}
+        run: |
+          flyctl ssh console --app "$FLY_APP_NAME" --machine "$MACHINE_ID" --quiet --command "/usr/local/bin/busybox tar czf /tmp/conduit-backup.tar.gz -C /var/lib/matrix-conduit ."
+      - name: Get backup data
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          MACHINE_ID: ${{ steps.machine.outputs.id }}
+        run: |
+          flyctl ssh sftp get --app "${{ secrets.FLY_APP_NAME }}" --machine "$MACHINE_ID" /tmp/conduit-backup.tar.gz ./conduit-backup.tar.gz
+      - name: Install rclone
+        run: |
+          sudo apt-get update && sudo apt-get install -y rclone
+      - name: Upload to B2
+        env:
+          RCLONE_B2_ACCOUNT: "${{ secrets.B2_ACCOUNT_ID }}"
+          RCLONE_B2_KEY: "${{ secrets.B2_ACCOUNT_KEY }}"
+        run: |
+          rclone copyto ./conduit-backup.tar.gz ":b2:${{ secrets.B2_BUCKET_NAME }}/conduit/copy/export/conduit-backup.tar.gz" --progress
