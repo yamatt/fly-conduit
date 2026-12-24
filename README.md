@@ -76,6 +76,9 @@ crash-consistent snapshot rather than continuous replication.
 
 Required GitHub secrets, in addition to `FLY_API_TOKEN` and `FLY_APP_NAME`:
 
+- `FLY_SSH_TOKEN`: a Fly.io token with SSH access to the app -- `FLY_API_TOKEN` is a
+  deploy token and can't SSH in, so this needs its own token:
+  `fly tokens create ssh -a <app-name> -x <expiry>`
 - `B2_ACCOUNT_ID`: Backblaze B2 application key ID
 - `B2_ACCOUNT_KEY`: Backblaze B2 application key
 - `B2_BUCKET_NAME`: Backblaze B2 bucket name
